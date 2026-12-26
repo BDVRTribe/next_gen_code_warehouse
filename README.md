@@ -80,8 +80,13 @@ python3 -m warehouse.cli
 4. Update a snippet  
 5. Rebuild global index  
 6. Search snippets by tag  
-7. Undo last action  
+7. Undo last action
+```
 
+To run option 7 without the interactive menu, use `python3 -m warehouse.cli --undo`
+from the project root. It reverses the latest entry in `undo_logs/`, prints the
+action and records the undo in `logs/activity.log`. Only actions with undo records
+are eligible. If there is no usable record, the command exits with a nonzero status.
 
 ---
 

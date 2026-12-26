@@ -32,35 +32,36 @@ def log_undo_action(action_type, language, filename, snapshot_before=None):
     """
     os.makedirs(UNDO_LOG_DIR, exist_ok=True)
 
-    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S")
+    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S-%f")
     undo_log_path = os.path.join(UNDO_LOG_DIR, f"{action_type}_{timestamp}.json")
 
-    if snapshot_before is None:
-        snapshot_before = {}
+    snapshot = dict(snapshot_before or {})
 
     # Ensure path is available
-    if "path" not in snapshot_before:
-        snapshot_before["path"] = os.path.join("snippets", language, filename)
+    if "path" not in snapshot:
+        snapshot["path"] = os.path.join("snippets", language, filename)
 
     # Ensure code is captured
-    if "code" not in snapshot_before:
+    if "code" not in snapshot:
         try:
-            with open(snapshot_before["path"], "r", encoding="utf-8") as f:
-                snapshot_before["code"] = f.read()
+            with open(snapshot["path"], "r", encoding="utf-8") as f:
+                snapshot["code"] = f.read()
         except Exception as e:
-            print(f"⚠️ Could not read code from {snapshot_before['path']}: {e}")
-            snapshot_before["code"] = ""
+            print(f"⚠️ Could not read code from {snapshot['path']}: {e}")
+            snapshot["code"] = ""
 
     log_entry = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "action_type": action_type,
         "language": language,
         "filename": filename,
-        **snapshot_before  # Flatten snapshot data
+        "snapshot_before": snapshot_before,
+        "path": snapshot["path"],
+        "code": snapshot["code"],
     }
 
     with open(undo_log_path, "w", encoding="utf-8") as f:
-        json.dump([log_entry], f, indent=2)
+        json.dump(log_entry, f, indent=2)
 
 
 def log_memory_entry(data, memory_file=MEMORY_LOG_FILE):

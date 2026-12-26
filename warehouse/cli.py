@@ -1,3 +1,4 @@
+import argparse
 import os
 import json
 import subprocess
@@ -206,6 +207,12 @@ def launch_undo_gui():
     subprocess.run(["python3", "undo_browser.py"])
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Manage warehouse snippets")
+    parser.add_argument("--undo", action="store_true",
+                        help="Reverse the most recent logged snippet action")
+    if parser.parse_args().undo:
+        raise SystemExit(0 if undo_last_action() else 1)
+
     print("Choose an option:")
     print("1. List snippets by language")
     print("2. Add a new snippet")
@@ -234,7 +241,6 @@ if __name__ == "__main__":
     elif choice == "7":
         print("\n⏪ Rolling back last action...")
         undo_last_action()
-        print("✅ Undo complete!\n")
     elif choice == "8":
         print("\n🚀 Launching Undo Snapshot Browser...")
         launch_undo_gui()

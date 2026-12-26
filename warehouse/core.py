@@ -1,6 +1,7 @@
 import os
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from warehouse.logger import log_undo_action, log_event  # Import your logging tools
 
 SNIPPET_DIR = "snippets"
@@ -35,55 +36,66 @@ def store_snippet(language, code, description, tags=None, title=None):
 
 
 def undo_last_action():
-    """
-    Undo the most recent snippet action (add, edit, or delete) based on the latest undo log.
-    """
-    import glob
+    """Reverse the newest logged snippet action. Keep the record if undo fails."""
+    logs = list(Path("undo_logs").glob("*.json"))
+    if not logs:
+        print("No undo logs found.")
+        return False
 
-    log_files = sorted(glob.glob("undo_logs/*.json"), reverse=True)
-    if not log_files:
-        print("❌ No undo logs found.")
-        return
+    # The logger prefixes timestamps with the action, e.g. add_2025-06-02T09-45-06.
+    last_log = max(logs, key=lambda log: log.stem.rsplit("_", 1)[-1])
+    try:
+        data = json.loads(last_log.read_text(encoding="utf-8"))
+        if isinstance(data, list) and len(data) == 1:
+            data = data[0]
+            # Older delete records flattened the snippet into a one-item list.
+            if (isinstance(data, dict) and "snapshot_before" not in data
+                    and ("name" in data or "title" in data)):
+                metadata = {"timestamp", "action_type", "filename", "path"}
+                data["snapshot_before"] = {
+                    key: value for key, value in data.items() if key not in metadata
+                }
+        if not isinstance(data, dict):
+            raise ValueError("Expected a single undo entry.")
 
-    last_log = log_files[0]
-    with open(last_log, "r", encoding="utf-8") as f:
-        data = json.load(f)
+        language, filename = data["language"], data["filename"]
+        if not all(isinstance(part, str) and part and part not in (".", "..")
+                   and Path(part).name == part for part in (language, filename)):
+            raise ValueError("Invalid undo target.")
+        path = Path(SNIPPET_DIR) / language / filename
+        if (Path(SNIPPET_DIR).is_symlink() or path.parent.is_symlink()
+                or path.is_symlink() or path.suffix != ".json"):
+            raise ValueError("Expected a snippet JSON file.")
 
-    path = os.path.join(SNIPPET_DIR, data["language"], data["filename"])
-
-    action_type = data["action_type"]
-    snapshot = data["snapshot_before"]
-
-    if action_type == "add":
-        if os.path.exists(path):
-            os.remove(path)
-            print(f"🗑 Removed snippet '{data['filename']}' (undo of add).")
+        action = data["action_type"].lower()
+        if action == "add":
+            path.unlink()
+        elif action in ("edit", "delete"):
+            snapshot = data.get("snapshot_before")
+            # Legacy EDIT logs stored the entire snippet file as text.
+            if snapshot is None and isinstance(data.get("code"), str):
+                snapshot = json.loads(data["code"])
+            if not isinstance(snapshot, dict) or "code" not in snapshot:
+                raise ValueError("No complete snapshot available to restore.")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            mode = "x" if action == "delete" else "w"
+            with path.open(mode, encoding="utf-8") as file:
+                json.dump(snapshot, file, indent=2)
         else:
-            print("⚠️ Nothing to remove. File not found.")
+            raise ValueError("Unknown undo action.")
+    except (OSError, KeyError, ValueError, AttributeError) as error:
+        print(f"Cannot undo {last_log.name}: {error}")
+        return False
 
-    elif action_type == "edit":
-        if snapshot:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(snapshot, f, indent=2)
-            print(f"↩ Reverted changes to '{data['filename']}' (undo of edit).")
-        else:
-            print("⚠️ No snapshot available to restore.")
+    print(f"Reversed {filename} (undo of {action}).")
+    try:
+        last_log.unlink()
+        log_event("undo", path.stem, language, {"action_type": action})
+    except OSError as error:
+        print(f"Snippet reversed, but could not update the logs: {error}")
+        return False
+    return True
 
-    elif action_type == "delete":
-        if snapshot:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(snapshot, f, indent=2)
-            print(f"♻ Restored deleted snippet '{data['filename']}' (undo of delete).")
-        else:
-            print("⚠️ No snapshot available to restore.")
-
-    else:
-        print("❌ Unknown undo action type.")
-
-    # Clean up the undo log
-    os.remove(last_log)
-    print("🧹 Undo log entry removed.")
 
 def restore_snapshot(action):
     """
